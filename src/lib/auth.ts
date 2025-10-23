@@ -1,11 +1,14 @@
-import NextAuth from "next-auth"
-import Credentials from "next-auth/providers/credentials"
+import type { NextAuthOptions } from "next-auth"
+import { PrismaAdapter } from "@next-auth/prisma-adapter"
+import CredentialsProvider from "next-auth/providers/credentials"
 import { prisma } from "./prisma"
 import bcrypt from "bcrypt"
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+export const authOptions: NextAuthOptions = {
+  adapter: PrismaAdapter(prisma),
   providers: [
-    Credentials({
+    CredentialsProvider({
+      name: "credentials",
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" }
@@ -16,7 +19,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
 
         const user = await prisma.user.findUnique({
-          where: { email: credentials.email as string }
+          where: { email: credentials.email }
         })
 
         if (!user || !user.password) {
@@ -24,7 +27,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
 
         const isPasswordValid = await bcrypt.compare(
-          credentials.password as string,
+          credentials.password,
           user.password
         )
 
@@ -44,43 +47,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
-        token.role = (user as any).role
+        token.role = user.role
         token.id = user.id
       }
       return token
     },
     async session({ session, token }) {
-      if (session.user) {
-        (session.user as any).role = token.role
-        (session.user as any).id = token.id
+      if (session.user && token) {
+        session.user.role = token.role as any
+        session.user.id = token.id as string
       }
       return session
-    },
-    authorized({ auth, request: { nextUrl } }) {
-      const isLoggedIn = !!auth?.user
-      const isAdmin = (auth as any)?.role === "ADMIN"
-
-      const isOnAdmin = nextUrl.pathname.startsWith('/admin')
-      const isOnDashboard = nextUrl.pathname.startsWith('/dashboard')
-      const isOnCourse = nextUrl.pathname.startsWith('/course')
-
-      // Redirect to login if not authenticated
-      if (!isLoggedIn && (isOnAdmin || isOnDashboard || isOnCourse)) {
-        return false
-      }
-
-      // Redirect non-admins from admin pages
-      if (isOnAdmin && !isAdmin) {
-        return Response.redirect(new URL('/dashboard', nextUrl))
-      }
-
-      // Redirect admins from dashboard to admin
-      if (isOnDashboard && isAdmin) {
-        return Response.redirect(new URL('/admin', nextUrl))
-      }
-
-      return true
-    },
+    }
   },
   session: {
     strategy: "jwt"
@@ -88,4 +66,5 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   pages: {
     signIn: "/login",
   },
-})
+  secret: process.env.NEXTAUTH_SECRET,
+}
